@@ -44,8 +44,17 @@ outputs:
     description: 'Comma-separated list of detected frameworks'
     value: ${{ steps.surface.outputs.frameworks-detected }}
   application-id:
-    description: 'APIsec application id (empty on dry runs)'
+    description: 'APIsec application id (empty on dry runs and for a monorepo; see application-ids)'
     value: ${{ steps.surface.outputs.application-id }}
+  application-ids:
+    description: 'Comma-separated APIsec application ids: one per sub-project of a monorepo, else the one id (empty on dry runs)'
+    value: ${{ steps.surface.outputs.application-ids }}
+  sub-projects-count:
+    description: 'Number of monorepo sub-projects found, each uploaded as its own application (0 when the repo is one project)'
+    value: ${{ steps.surface.outputs.sub-projects-count }}
+  files-failed:
+    description: 'Number of files that failed to parse and were left out of the scan'
+    value: ${{ steps.surface.outputs.files-failed }}
   success:
     description: 'true when the scan (and upload, unless dry-run) succeeded'
     value: ${{ steps.surface.outputs.success }}
@@ -114,6 +123,8 @@ runs:
         from pathlib import Path
 
         routes = frameworks = ""
+        sub_projects = files_failed = 0
+        failed_files = []
         log = Path("surface.ndjson")
         if log.exists():
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -124,19 +135,48 @@ runs:
                 if isinstance(record, dict) and record.get("event") == "scan_complete":
                     routes = str(record.get("routes_found", ""))
                     frameworks = ",".join(record.get("frameworks") or [])
+                    sub_projects = len(record.get("partitions") or [])
+                    files_failed = int(record.get("files_failed") or 0)
+                    root = os.path.abspath(os.environ["SCAN_PATH"])
+                    failed_files = [
+                        os.path.relpath(f, root) if os.path.abspath(f).startswith(root + os.sep) else f
+                        for f in (
+                            str(e.get("file") or "")
+                            for e in record.get("parse_errors") or []
+                            if isinstance(e, dict)
+                        )
+                    ]
 
+        # A file that fails to parse is left out with every route in it, so say so
+        # on the run instead of only in the step log.
+        if files_failed:
+            shown = ", ".join(f for f in failed_files[:10] if f)
+            more = f" and {files_failed - 10} more" if files_failed > 10 else ""
+            print(
+                f"::warning title=APIsec Surface::{files_failed} file(s) failed to parse and "
+                f"were left out of the scan: {shown}{more}. See the step log."
+            )
+
+        # One project: applicationId. A monorepo: one id per sub-project under partitions.
+        # PyYAML comes with the Surface CLI installed above.
         app_id = ""
+        app_ids = []
         state = Path(os.environ["SCAN_PATH"]) / "apisec-code-bolt" / "state.yaml"
         if os.environ["DRY_RUN"] != "true" and state.exists():
-            for line in state.read_text(encoding="utf-8", errors="replace").splitlines():
-                if line.startswith("applicationId:"):
-                    app_id = line.split(":", 1)[1].strip().strip("\"'")
-                    break
+            import yaml
+
+            data = yaml.safe_load(state.read_text(encoding="utf-8", errors="replace")) or {}
+            app_id = str(data.get("applicationId") or "")
+            app_ids = [app_id] if app_id else []
+            app_ids += [str(v) for v in (data.get("partitions") or {}).values() if v]
 
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             out.write(f"endpoints-count={routes}\n")
             out.write(f"frameworks-detected={frameworks}\n")
             out.write(f"application-id={app_id}\n")
+            out.write(f"application-ids={','.join(app_ids)}\n")
+            out.write(f"sub-projects-count={sub_projects}\n")
+            out.write(f"files-failed={files_failed}\n")
             out.write(f"success={'true' if os.environ['RC'] == '0' else 'false'}\n")
         PY
         rm -f surface.ndjson

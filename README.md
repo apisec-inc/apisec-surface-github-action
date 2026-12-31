@@ -54,8 +54,22 @@ Pushes to `main` upload to APIsec. Pull requests only analyze, so they need no t
 |---|---|
 | `endpoints-count` | Number of API routes found. |
 | `frameworks-detected` | Comma-separated list of detected frameworks. |
-| `application-id` | APIsec application id. Empty on dry runs. |
+| `application-id` | APIsec application id. Empty on dry runs and for a monorepo. |
+| `application-ids` | Comma-separated application ids: one per monorepo sub-project, else the one id. Empty on dry runs. |
+| `sub-projects-count` | Monorepo sub-projects found, each uploaded as its own application. `0` for a single project. |
+| `files-failed` | Files that failed to parse and were left out of the scan. |
 | `success` | `true` when the scan, and the upload unless dry-run, succeeded. |
+
+## Monorepos and failures
+
+Monorepo detection is on. When the repository holds two or more sub-projects
+(pnpm, npm or Yarn workspaces, Maven or Gradle modules, .NET solutions, Go
+workspaces and others), each one is uploaded as its own APIsec application.
+
+The job fails when the scan fails or any upload is refused, including one
+sub-project of a monorepo, unless you set `fail-on-error: false`. A file that
+fails to parse is left out of the scan with every route in it; the run then
+shows a warning naming the files, and `files-failed` counts them.
 
 ## Scanning a whole organization
 

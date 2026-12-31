@@ -34,6 +34,46 @@ jobs:
           test "$ROUTES" -ge 2
           case ",$FRAMEWORKS," in *,flask,*) ;; *) echo "flask not detected"; exit 1 ;; esac
 
+  monorepo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: surface
+        uses: ./
+        with:
+          path: tests/fixtures/monorepo
+          dry-run: 'true'
+      - name: Each workspace is its own sub-project
+        shell: bash
+        env:
+          SUB_PROJECTS: ${{ steps.surface.outputs.sub-projects-count }}
+          ROUTES: ${{ steps.surface.outputs.endpoints-count }}
+        run: |
+          echo "sub-projects=$SUB_PROJECTS routes=$ROUTES"
+          test "$SUB_PROJECTS" -ge 2
+          test "$ROUTES" -ge 4
+
+  parse-failure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: surface
+        uses: ./
+        with:
+          path: tests/fixtures/parse-failure
+          dry-run: 'true'
+      - name: The unparseable file is counted, and the rest is still scanned
+        shell: bash
+        env:
+          FAILED: ${{ steps.surface.outputs.files-failed }}
+          ROUTES: ${{ steps.surface.outputs.endpoints-count }}
+          SUCCESS: ${{ steps.surface.outputs.success }}
+        run: |
+          echo "files-failed=$FAILED routes=$ROUTES success=$SUCCESS"
+          test "$FAILED" = "1"
+          test "$ROUTES" -ge 1
+          test "$SUCCESS" = "true"
+
   missing-token:
     runs-on: ubuntu-latest
     steps:
